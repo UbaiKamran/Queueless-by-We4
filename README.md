@@ -1,231 +1,218 @@
 # QueueLess
 
-A backend for digital queues in hospitals, banks and universities. It issues unique tokens,
-lets several counters call the next eligible customer, tracks every ticket through a strict
-state machine, and estimates each customer's wait from the people ahead of them and how fast
-each open counter actually works.
+A digital queue system for hospitals, banks and universities. Customers get a unique token
+instead of standing in line, staff call the next customer from their counter, and everyone
+sees a live estimate of how long the wait will be.
 
-Stack: Python 3.11+, FastAPI, SQLite (stdlib `sqlite3`, no ORM), Pydantic v2, pytest.
-Interactive API docs (Swagger) are at `/docs` once the server is running.
+Built with Python, FastAPI and SQLite. It includes a REST API (with Swagger docs) and a
+small web UI, with no build step and no internet needed.
 
-## Problem and approach
+## Features
 
-The brief has three hard parts. I built each one into the data layer so the API stays thin:
+- **Multiple queues**, each with its own prefix, so tokens look like `A-001`, `L-014`.
+- **Multiple counters**; each counter serves one or more queues and only calls from those.
+- **Unique tokens**, even when many people join at the same moment.
+- **Serve, skip (no-show) or cancel** a customer; duplicate processing is impossible.
+- **Wait-time estimates** based on the people ahead and each counter's real average service time.
+- **Live updates:** positions and estimates change when customers or counters change state.
+- **Priority:** emergency, then special, then normal; first come first served within each.
+- **Web UI:** customer, staff, wall display board and setup screens.
+- **Swagger docs** at `/docs`, and data saved in a SQLite database.
 
-1. **Tokens must never collide**, even when many people join at once.
-   Each queue stores a `next_number`. Joining reads it, inserts the ticket and increments it in
-   one `BEGIN IMMEDIATE` transaction, and `UNIQUE(queue_id, number)` and `UNIQUE(token_code)` act
-   as backstops. Tokens look like `A-001`, so they are readable and sortable.
-2. **A customer must never be processed twice.** Every state change is one conditional
-   `UPDATE ... WHERE status = <expected>`; if it touches 0 rows the request gets `409`. Two
-   counters cannot call the same person, and a ticket cannot be served twice or served after it
-   was cancelled.
-3. **Wait times must stay correct as things change.** Position and ETA are never stored. They
-   are computed from the current rows on every read, so a cancellation, a counter opening or
-   closing, or a finished service is reflected in the next response without any update logic.
+## Quick start
 
-## Design decisions and trade-offs
+Requires **Python 3.11 or newer**. Run these in a terminal from the project folder.
 
-**Concurrency lives in SQL.** One connection per request, WAL mode, `busy_timeout=5000`, and
-every write inside `BEGIN IMMEDIATE`. In SQLite that already serializes writers; the conditional
-`UPDATE` is defense in depth and is the same pattern that works on Postgres with no locking code.
-Two tests prove it from real threads, each with its own connection on a file database: 30
-simultaneous joins give `001..030` with no gaps or duplicates, and 5 counters racing for 1
-waiting customer give exactly one winner and four clean `404`s.
+**Windows (PowerShell)**
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python -m pip install -r requirements.txt
+.\.venv\Scripts\python -m uvicorn app.main:app --reload
+```
 
-**State machine.**
+**macOS / Linux**
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python -m uvicorn app.main:app --reload
+```
+
+Then open:
+
+| URL | What |
+|---|---|
+| http://127.0.0.1:8000/ | Web UI (redirects to `/ui`) |
+| http://127.0.0.1:8000/docs | Swagger API docs, with a "Try it out" button on every endpoint |
+
+The virtual environment and install steps are needed only the first time. After that, only
+the last command is needed. Stop the server with `Ctrl+C`.
+
+**Port 8000 already in use?** Add `--port 8001` to the last command and use that port in the URLs.
+
+**Database:** saved to `queueless.db` in the project folder. Delete that file to start fresh,
+or set the `QUEUELESS_DB` environment variable to use another path.
+
+## Try it in 30 seconds
+
+1. Start the server and open http://127.0.0.1:8000/.
+2. Go to the **Setup** tab and click **Load demo data**.
+3. In **Customer**, pick a queue and click **Get Token**.
+4. In **Staff**, pick a counter and click **Call Next**, then **Done**.
+5. Open **Display Board** to see what a waiting-room screen would show.
+
+Or run a scripted walkthrough that prints each step (server must be running; use a second terminal):
+
+```powershell
+.\.venv\Scripts\python demo.py
+```
+
+## Web UI
+
+| Tab | What it does |
+|---|---|
+| **Customer** | Pick a queue, optional name and priority, then **Get Token**. Shows the token, position and estimated wait. A "Track a token" box follows any token live. |
+| **Staff** | Pick a counter. **Call Next**, then **Done**, **Skip** or **Cancel** for the current customer. Open or close the counter. Shows the next customers in line. |
+| **Display Board** | Dark, large-text screen: who is being served at which counter, and the next 5 tokens per queue. Refreshes every 2 seconds. |
+| **Setup** | Create queues and counters, delete them (two-click confirm), or **Load demo data**. |
+
+## API
+
+Every error looks like `{"error": "<code>", "message": "<text>"}`. Tokens in URLs are
+case-insensitive (`a-001` works). Full interactive docs: `/docs`.
+
+| Method | Path | Purpose |
+|---|---|---|
+| POST | `/queues` | Create a queue: `name`, `prefix` (1-4 letters), optional `default_service_seconds` (default 300) |
+| GET | `/queues` | List queues |
+| DELETE | `/queues/{id}` | Delete a queue and every customer in it |
+| POST | `/queues/{id}/tickets` | Join a queue: optional `customer_ref`, `priority`. Returns token, position, estimate |
+| GET | `/queues/{id}/status` | Waiting list with positions and estimates, serving, counters, counts |
+| POST | `/counters` | Create a counter: `name`, `queue_ids` (at least one). Starts open |
+| GET | `/counters` | List counters |
+| PATCH | `/counters/{id}` | `{"status": "open" or "closed"}` |
+| DELETE | `/counters/{id}` | Delete a counter and the customer it is serving |
+| POST | `/counters/{id}/next` | Call the next eligible customer |
+| POST | `/tickets/{token}/serve` | `{"counter_id": n}`: mark served |
+| POST | `/tickets/{token}/skip` | `{"counter_id": n}`: mark skipped (no-show) |
+| POST | `/tickets/{token}/cancel` | Cancel a waiting or serving ticket |
+| GET | `/tickets/{token}` | Status, position, estimate, counter |
+| GET | `/health` | Health check |
+
+`API_EXAMPLES.md` has a ready-to-run `curl` command for every endpoint, in demo order.
+On Windows PowerShell use `curl.exe` instead of `curl`.
+
+## How it works
+
+**Unique tokens.** Each queue keeps a counter. Joining reads it, creates the ticket and
+increments it in one database transaction, so two people can never get the same number.
+
+**No double processing.** Every status change is one conditional update
+(`UPDATE ... WHERE status = <expected>`). If another request got there first, nothing changes
+and the caller gets a `409`. Two counters can never call the same customer.
+
+**Ticket life cycle**
 
 ```
 waiting --call next--> serving --serve--> served
    |                      |-----skip----> skipped
    |                      |----cancel---> cancelled
    |----cancel----------> cancelled
-serving --counter closes--> waiting   (same id, same priority, so same place in line)
+serving --counter closes--> waiting   (keeps its original place in line)
 ```
-`served`, `skipped` and `cancelled` are terminal. Serve and skip must come from the counter that
-called the ticket (`409 wrong_counter` otherwise).
 
-**Ordering** is `ORDER BY priority DESC, id ASC` everywhere. Ids grow with arrival, so this is
-FIFO within a priority, and a ticket sent back by a closing counter automatically returns to its
-original place without storing anything extra.
+**Order** is priority first (emergency, special, normal), then arrival time. A customer sent
+back by a closing counter returns to their original place.
 
-**ETA: a small simulation instead of a single division.** For each open counter serving the
-queue I know when it will be free (the remaining time of its current customer, or 0 if idle) and
-its own average service time (mean of its last 10 services for this queue, falling back to the
-queue's `default_service_seconds`). Customers ahead are handed, in order, to whichever counter
-frees up first; your ETA is when the next counter frees up after that. Examples:
+**Wait-time estimate.** For each open counter serving the queue, the system knows when it will
+be free (time left on its current customer, or 0 if idle) and its average service time (its last
+10 services, or the queue's default if there is no history yet). People ahead are handed, in
+order, to whichever counter frees up first; your estimate is when the next counter frees up
+after that.
 
-| Situation | ETA |
+| Situation | Estimate |
 |---|---|
-| 1 idle counter, avg 5 min, 2 people ahead | 10 min |
+| 1 idle counter, 5 min average, 2 people ahead | 10 min |
 | 2 idle counters, 4 people ahead | 10 min |
-| 1 idle counter + 1 busy counter, nobody ahead | 0 (the idle counter takes you) |
-| Fast desk (1 min) + slow desk (5 min), both idle, 4 ahead | 3 min (the fast desk handles most) |
-| No open counter | `null` with `eta_reason: "no_open_counter"` |
+| One counter idle, nobody ahead | 0 (served right away) |
+| A fast and a slow counter | The fast one takes more customers |
+| No open counter | no estimate (`null`, reason `no_open_counter`) |
 
-The simpler formula `(ahead x average) / counters` gets rows 3 and 4 wrong: it reports a wait
-when a desk is free, and it ignores that counters work at different speeds. The simulation costs
-O(n log k) and `/queues/{id}/status` builds it once per request and walks the waiting list, so
-there are no per-ticket queries.
+Positions and estimates are **calculated on every read, never stored**, so they are always
+consistent with the current queue without any update code.
 
-**Why compute on read.** Stored positions go stale whenever anything changes, and keeping them in
-sync means rewriting many rows on every event, which is exactly where race conditions creep in.
-Computing on read is always consistent, and with the index on
-`(queue_id, status, priority DESC, id)` it is cheap at queue sizes found in a branch or clinic.
+**Limits of the estimate:** it assumes steady service times, and a counter shared by several
+queues is treated as fully available to each of them.
 
-**Known limits of the ETA.** It assumes steady service times. A counter that serves several
-queues is treated as fully available to each of them. Priority customers who arrive later can
-still push your ETA back; the estimate is for the queue as it is now.
+## Tests
 
-## Schema
-
-```
-queues(id, name UNIQUE, prefix UNIQUE, next_number, default_service_seconds)
-counters(id, name UNIQUE, status 'open'|'closed')
-counter_queues(counter_id, queue_id)                 -- many-to-many
-tickets(id, queue_id, number, token_code UNIQUE, customer_ref, priority 0|1|2,
-        status, counter_id, created_at, called_at, completed_at, UNIQUE(queue_id, number))
-  UNIQUE INDEX (queue_id, customer_ref) WHERE status IN ('waiting','serving')
-  INDEX (queue_id, status, priority DESC, id)
-service_log(id, ticket_id, queue_id, counter_id, duration_seconds)
-```
-The partial unique index enforces "one active ticket per customer per queue" in the database
-itself. Timestamps are epoch seconds from `app/clock.py`, which tests replace with a fake clock.
-
-Code layout: `app/routers/` (thin HTTP layer), `app/services/` (all logic, takes a connection),
-`app/db.py` (connections and transactions), `app/errors.py` (uniform error JSON).
-Planning documents are in [.claude/](.claude/) (REQUIREMENTS, DESIGN, PLAN).
-
-## Run
-
-Windows (PowerShell):
 ```powershell
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install -r requirements.txt
-python -m uvicorn app.main:app --reload
+.\.venv\Scripts\python -m pytest -q
 ```
-macOS / Linux:
-```bash
-python3 -m venv .venv && source .venv/bin/activate
-python -m pip install -r requirements.txt
-python -m uvicorn app.main:app --reload
-```
-Open http://127.0.0.1:8000/docs. The database file is `queueless.db` in the working folder;
-set the `QUEUELESS_DB` environment variable to use another path.
 
-Walkthrough script (with the server running, in a second terminal):
-```
-python demo.py
-```
-It creates 2 queues and 3 counters, issues tickets including an emergency one, calls, serves,
-skips and cancels, closes a counter mid-service, and prints the waiting list with ETAs at each
-step. It can be run repeatedly against the same database. `API_EXAMPLES.md` has the same flow as
-curl commands.
+49 tests, including:
 
-## Frontend
+- 30 people joining at the same moment get 30 unique, sequential tokens.
+- 5 counters calling at once for 1 waiting customer: exactly one wins.
+- Serving or cancelling twice returns `409`.
+- Estimates update when a second counter opens, a customer cancels, or the only counter closes.
+- Priority order: emergency, then special, then normal, first come first served within each.
+- A counter closing mid-service returns the customer to their original place.
+- Deleting queues and counters cleans up everything related.
 
-A small browser UI (plain HTML/CSS/JS, no build step, works offline) is served by the same
-server at **http://127.0.0.1:8000/ui** (`/` redirects there; Swagger is still at `/docs`).
-It only calls the public API; no backend logic lives in the UI.
-
-| Tab | What it does |
-|---|---|
-| Customer | Pick a queue, optional name, priority, then **Get Token**. Shows the big token, position and ETA ("about 12 min", or "No counter open"). A box tracks any token live (refreshes every 2 s). |
-| Staff | Pick a counter. **Call Next**, **Done** (serve), **Skip**, **Cancel** act on its current ticket; Open/Close toggle; shows the current customer and the next waiting tickets. |
-| Display Board | Dark, large-text screen for a wall display: "Now Serving" (token and counter) and the next 5 waiting per queue. Polls every 2 s. |
-| Setup | Create a queue or a counter, delete a queue or counter (two-click confirm), or **Load demo data** (2 queues, 3 counters, a few tickets; safe to click repeatedly). |
-
-The Staff tab uses one read-only addition to the API, `GET /counters`, to list counters.
-Files: `app/static/index.html`, `style.css`, `app.js`.
-
-## Test
-
-```
-python -m pytest -q
-```
-49 tests. The ones required by the brief:
-
-| Test | File |
-|---|---|
-| 30 parallel joins give 30 unique, sequential tokens | `tests/test_phase2.py::test_parallel_joins_unique_sequential` |
-| 5 counters race for 1 ticket: exactly one wins | `tests/test_phase3.py::test_parallel_call_next_one_winner` |
-| Double serve and double cancel return 409 | `tests/test_phase3.py::test_double_serve_and_double_cancel_409` |
-| ETA reacts to a second counter, a cancel, the only counter closing | `tests/test_phase4.py::test_eta_dynamic_updates` |
-| Emergency > special > normal, FIFO within a priority | `tests/test_phase4.py::test_priority_ordering` |
-| Counter closed while serving returns the ticket to its original place | `tests/test_phase3.py::test_close_while_serving_restores_original_position` |
-
-The concurrency tests call the service layer from real threads, each with its own connection on a
-temporary file database, rather than going through the single-threaded test client.
-
-## API
-
-| Method | Path | Purpose |
-|---|---|---|
-| POST | /queues | Create a queue (`name`, `prefix` 1-4 letters, optional `default_service_seconds`) |
-| GET | /queues | List queues |
-| DELETE | /queues/{id} | Delete a queue and every customer in it (returns `removed_customers`) |
-| POST | /counters | Create a counter (`name`, `queue_ids`); starts open |
-| DELETE | /counters/{id} | Delete a counter and the customer it is serving (returns `removed_customers`) |
-| PATCH | /counters/{id} | `{"status": "open" \| "closed"}` |
-| POST | /queues/{id}/tickets | Join (`customer_ref`, `priority` optional); returns token, position, ETA |
-| POST | /counters/{id}/next | Call the next eligible customer |
-| POST | /tickets/{token}/serve | `{"counter_id": n}` mark served |
-| POST | /tickets/{token}/skip | `{"counter_id": n}` mark no-show |
-| POST | /tickets/{token}/cancel | Cancel a waiting or serving ticket |
-| GET | /tickets/{token} | Status, position, ETA, counter |
-| GET | /queues/{id}/status | Waiting list with positions and ETAs, serving, counters, counts |
-
-Every error has the shape `{"error": "<code>", "message": "<text>"}`.
+The concurrency tests run real threads, each with its own database connection.
 
 ## Edge cases handled
 
 | Case | Result |
 |---|---|
-| Counter already serving calls next | 409 `counter_busy` |
-| Nobody waiting in the counter's queues | 404 `no_waiting_customers` |
-| Closed counter calls next | 409 `counter_closed` |
-| Serve/skip/cancel a ticket that is already served, skipped or cancelled | 409 `invalid_state` |
-| Serve/skip a ticket that is still waiting | 409 `invalid_state` |
-| Serve/skip from a counter that did not call the ticket | 409 `wrong_counter` |
-| Same `customer_ref` twice in a queue while active | 409 `duplicate_customer` (a failed join does not use up a token number) |
-| Same customer in a different queue, or rejoining after served/skipped/cancelled | allowed |
-| Counter closed while serving | ticket returns to `waiting` in its original position |
-| Counter closes or opens | every ETA in its queues changes on the next read |
-| No open counter for a queue | `eta_seconds: null`, `eta_reason: "no_open_counter"` |
-| No service history yet | queue's default service time (never divides by zero) |
-| Customer takes longer than average | remaining time floors at 0, never negative |
-| A counter only calls from its own queues | enforced in the call-next query |
-| Unknown queue, counter or token | 404 `queue_not_found` / `counter_not_found` / `ticket_not_found` |
-| Empty name, bad prefix, invalid priority, empty `queue_ids`, unknown fields, malformed JSON | 400 `validation_error` |
-| Duplicate queue name or prefix, duplicate counter name | 409 with a specific code |
-| Lowercase token in a URL (`a-001`) | accepted, normalized to uppercase |
-| Setting a counter to the status it already has | no-op, 200 |
-| Deleting a queue that still has waiting or serving customers | They are deleted with it; the response says how many |
-| Deleting a counter that is serving someone | That customer is deleted with it (close the counter first if you want them returned to the queue) |
+| Counter already serving calls next | `409 counter_busy` |
+| Nobody waiting in the counter's queues | `404 no_waiting_customers` |
+| Closed counter calls next | `409 counter_closed` |
+| Serve, skip or cancel a ticket that is already finished | `409 invalid_state` |
+| Serve or skip from a counter that did not call the ticket | `409 wrong_counter` |
+| Same `customer_ref` twice in one queue while active | `409 duplicate_customer` (no token number is wasted) |
+| Same customer in another queue, or rejoining after being finished | allowed |
+| No open counter for a queue | estimate `null`, reason `no_open_counter` |
+| No service history yet | uses the queue's default service time |
+| Customer takes longer than average | remaining time stops at 0, never negative |
+| Unknown queue, counter or token | `404` |
+| Empty name, bad prefix, invalid priority, empty `queue_ids`, bad JSON | `400 validation_error` |
+| Duplicate queue name, prefix or counter name | `409` |
+| Deleting a queue or counter | its customers are deleted with it |
+
+## Project structure
+
+```
+app/
+  main.py            app setup, UI and static routes
+  db.py              database connections, schema, transactions
+  errors.py          uniform error responses
+  schemas.py         request and response models
+  routers/           thin HTTP layer (queues, counters, tickets)
+  services/          all the logic (tokens, state changes, estimates, status views)
+  static/            web UI: index.html, style.css, app.js
+tests/               pytest suite
+demo.py              scripted walkthrough against a running server
+API_EXAMPLES.md      curl examples for every endpoint
+.claude/             planning docs (requirements, design, plan)
+```
 
 ## Assumptions
 
-- Prefixes are stored in uppercase (`card` becomes `CARD`). Numbers are padded to 3 digits and
-  keep growing past 999 (`A-1000`); they never reset.
-- Any client can cancel a ticket; serve and skip need the counter that called it. There is no
-  authentication, per the brief's scope.
-- Cancelling a ticket that is being served frees the counter but does not add to the service
-  history, and neither does a skip, so no-shows do not distort averages.
-- Priorities are strict: an emergency always goes first. This can starve normal customers under
-  constant emergencies (see aging below).
-- Counters are tied to queues when created; reassigning queues was out of scope. Deleting a queue removes it from its counters, and a counter left with no queues simply has nothing to call.
-- Deleting a counter also removes its service history; tickets it finished stay but show no counter.
-- Deleting a queue deletes all its tickets (waiting, serving and finished) and service history. Deleting a counter deletes the customer it is serving. Both happen in one transaction.
-- One SQLite file is enough for a single site. If SQLite is busy for more than 5 seconds the API
-  returns 503 `database_busy` rather than a 500.
+- Prefixes are stored in uppercase. Numbers are padded to 3 digits and keep growing past 999.
+- There is no login: anyone can cancel a ticket, but serve and skip must come from the counter
+  that called it.
+- Skipped and cancelled customers do not count toward average service times, so no-shows do
+  not distort estimates.
+- Priorities are strict, so constant emergencies can starve normal customers (see "next steps").
+- A counter is tied to its queues when created. Deleting a queue removes it from its counters.
+- One SQLite file is enough for a single site. If the database stays busy for over 5 seconds,
+  the API returns `503 database_busy` instead of failing.
 
 ## What I would add next
 
-- Real-time updates (Server-Sent Events or WebSockets) pushing status changes to display boards.
+- Push updates to screens (Server-Sent Events or WebSockets) instead of 2-second polling.
 - Recall: bring a skipped customer back to the front within a grace period.
-- Aging for priorities so long-waiting normal customers are eventually promoted.
-- Weighting the ETA for counters shared across queues, and using recent percentiles instead of a
-  plain mean.
-- Authentication for counter staff, and Postgres for multi-site deployments (the conditional
-  UPDATE pattern carries over unchanged).
+- Priority aging, so long-waiting normal customers are eventually promoted.
+- Login for staff, and Postgres for multi-site deployments. The conditional-update pattern
+  carries over unchanged.
