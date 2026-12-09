@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>QueueLess</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header>
+    <div class="wrap bar">
+      <h1>QueueLess</h1>
+      <nav id="tabs">
+        <button data-tab="customer" class="active">Customer</button>
+        <button data-tab="staff">Staff</button>
+        <button data-tab="board">Display Board</button>
+        <button data-tab="setup">Setup</button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <section id="customer" class="tab active">
+      <div class="card">
+        <h2>Get a token</h2>
+        <label>Queue <select id="join-queue"></select></label>
+        <label>Your name or ID (optional) <input id="join-ref" maxlength="100"></label>
+        <label>Priority
+          <select id="join-priority">
+            <option value="normal">Normal</option>
+            <option value="special">Special</option>
+            <option value="emergency">Emergency</option>
+          </select>
+        </label>
+        <button id="join-btn" class="primary big">Get Token</button>
+      </div>
+
+      <div id="ticket-view" class="card result" hidden></div>
+
+      <div class="card light">
+        <h2>Track a token</h2>
+        <div class="row">
+          <input id="track-input" placeholder="e.g. A-001">
+          <button id="track-btn">Track</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="staff" class="tab">
+      <div class="card">
+        <div class="row">
+          <select id="staff-counter"></select>
+          <button id="staff-toggle" class="ghost"></button>
+        </div>
+        <p id="staff-info" class="muted small"></p>
+      </div>
+
+      <div class="card now">
+        <div id="staff-current"></div>
+        <div id="staff-actions" class="actions" hidden>
+          <button id="staff-serve" class="done">Done</button>
+          <button id="staff-skip" class="warn">Skip</button>
+          <button id="staff-cancel" class="danger">Cancel</button>
+        </div>
+        <button id="staff-next" class="primary big">Call Next</button>
+      </div>
+
+      <div class="card">
+        <h2>Next in line</h2>
+        <div id="staff-waiting"></div>
+      </div>
+    </section>
+
+    <section id="board" class="tab">
+      <div id="board-grid"></div>
+    </section>
+
+    <section id="setup" class="tab">
+      <div class="card banner">
+        <div>
+          <h2>Try it with sample data</h2>
+          <p class="muted">Creates 2 queues, 3 counters and a few tickets. Anything that already exists is skipped.</p>
+        </div>
+        <button id="demo-btn" class="primary big">Load demo data</button>
+      </div>
+      <div class="two">
+        <div class="card">
+          <h2>Create queue</h2>
+          <label>Name <input id="q-name"></label>
+          <label>Prefix (1-4 letters) <input id="q-prefix" maxlength="4"></label>
+          <label>Average service time (seconds) <input id="q-secs" type="number" value="300" min="1"></label>
+          <button id="q-btn" class="primary">Create queue</button>
+        </div>
+        <div class="card">
+          <h2>Create counter</h2>
+          <label>Name <input id="c-name"></label>
+          <fieldset><legend>Serves these queues</legend><div id="c-queues"></div></fieldset>
+          <button id="c-btn" class="primary">Create counter</button>
+        </div>
+      </div>
+      <div class="two lists">
+        <div class="card">
+          <h2>Existing queues</h2>
+          <p class="muted small">Deleting a queue also deletes every customer in it.</p>
+          <div id="queue-list"></div>
+        </div>
+        <div class="card">
+          <h2>Existing counters</h2>
+          <p class="muted small">Deleting a counter also deletes the customer it is serving.</p>
+          <div id="counter-list"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast" role="alert"></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>
