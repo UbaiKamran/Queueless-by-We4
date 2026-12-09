@@ -52,6 +52,15 @@ the last command is needed. Stop the server with `Ctrl+C`.
 **Database:** saved to `queueless.db` in the project folder. Delete that file to start fresh,
 or set the `QUEUELESS_DB` environment variable to use another path.
 
+## Deploying to Vercel (demo only)
+
+The repo includes `index.py` and `vercel.json`, so Vercel can run it. Upload those two files
+along with `app/` and `requirements.txt` (the file must be named exactly `requirements.txt`).
+On Vercel the database lives in the temporary folder, so **data can disappear** when the
+function restarts, and separate instances do not share data. That is fine for a quick demo,
+but for real use run it on a normal server or switch to a hosted database (Postgres). For
+judging, running locally with the steps above is the most reliable.
+
 ## Try it in 30 seconds
 
 1. Start the server and open http://127.0.0.1:8000/.
@@ -183,6 +192,8 @@ The concurrency tests run real threads, each with its own database connection.
 ## Project structure
 
 ```
+index.py             entry point for Vercel
+vercel.json          Vercel configuration
 app/
   main.py            app setup, UI and static routes
   db.py              database connections, schema, transactions
@@ -194,7 +205,6 @@ app/
 tests/               pytest suite
 demo.py              scripted walkthrough against a running server
 API_EXAMPLES.md      curl examples for every endpoint
-.claude/             planning docs (requirements, design, plan)
 ```
 
 ## Assumptions

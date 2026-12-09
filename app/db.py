@@ -1,8 +1,12 @@
 import os
 import sqlite3
+import tempfile
 from contextlib import contextmanager
 
-DB_PATH = os.environ.get("QUEUELESS_DB", "queueless.db")
+# Serverless hosts (Vercel) only allow writing to the temp folder.
+_default_db = os.path.join(tempfile.gettempdir(), "queueless.db") if os.environ.get("VERCEL") else "queueless.db"
+DB_PATH = os.environ.get("QUEUELESS_DB", _default_db)
+_ready: set[str] = set()
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS queues (
@@ -81,6 +85,10 @@ def transaction(conn: sqlite3.Connection):
 
 
 def get_conn():
+    # Create the tables once per process; serverless hosts may never run the startup hook.
+    if DB_PATH not in _ready:
+        init_db(DB_PATH)
+        _ready.add(DB_PATH)
     conn = connect()
     try:
         yield conn
